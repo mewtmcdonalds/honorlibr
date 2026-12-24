@@ -29,6 +29,22 @@ local function rounded(parent, radius)
     make("UICorner", { CornerRadius = UDim.new(0, math.min(8, math.ceil(radius / 2))) }, parent)
 end
 
+local SoundService = game:GetService("SoundService")
+local hoverId = "rbxassetid://107511012621133"
+
+local function hoverSound(object)
+    object.MouseEnter:Connect(function()
+        local sound = Instance.new("Sound")
+        sound.SoundId = hoverId
+        sound.Volume = 0.8
+        sound.PlaybackSpeed = 0.92 + math.random() * 0.16
+        sound.Parent = SoundService
+        sound.Ended:Connect(function() sound:Destroy() end)
+        sound:Play()
+        game:GetService("Debris"):AddItem(sound, 5)
+    end)
+end
+
 local function createIcon(parent, assetId)
     local image = tostring(assetId)
     if not string.find(image, "://", 1, true) then
@@ -388,6 +404,20 @@ local function smoothText(input, box)
     rebuild()
 end
 
+local function findPlayer(query)
+    query = string.lower(query)
+    if query == "" then return nil end
+    local partial
+    for _, player in ipairs(Players:GetPlayers()) do
+        local name, display = string.lower(player.Name), string.lower(player.DisplayName)
+        if name == query or display == query then return player end
+        if not partial and (string.find(name, query, 1, true) == 1 or string.find(display, query, 1, true) == 1) then
+            partial = player
+        end
+    end
+    return partial
+end
+
 local function addElements(api, container, context)
     local count = 0
     local function nextOrder()
@@ -397,6 +427,24 @@ local function addElements(api, container, context)
 
     local function connect(signal, fn)
         table.insert(context.connections, signal:Connect(fn))
+    end
+
+    local section
+
+    local function register(name, instance)
+        table.insert(context.index, {
+            title = name, tab = context.tab, section = section, instance = instance, open = context.open,
+        })
+    end
+
+    local function follow(target, source)
+        if source.OnPick then
+            source:OnPick(function(player) target:Set(player) end)
+            if source.Value then target:Set(source.Value) end
+        else
+            local box = source.Instance:FindFirstChildWhichIsA("TextBox", true)
+            connect(box:GetPropertyChangedSignal("Text"), function() target:Set(findPlayer(box.Text)) end)
+        end
     end
 
     local function row(parent, height, order)
@@ -428,12 +476,66 @@ local function addElements(api, container, context)
         end
     end
 
+    local function arrange(frame, control, name)
+        if not context.narrow then
+            titles(frame, name, nil, 170)
+            return
+        end
+        frame.Size = UDim2.new(1, 0, 0, 58)
+        text(frame, name, { Position = UDim2.fromOffset(12, 5), Size = UDim2.new(1, -24, 0, 18) })
+        control.AnchorPoint = Vector2.new(0, 0)
+        control.Position = UDim2.fromOffset(8, 27)
+        control.Size = UDim2.new(1, -16, 0, 26)
+    end
+
+    local function hint(target, value)
+        if value and context.tooltip then
+            context.tooltip(target, value)
+        end
+    end
+
+    function api:AddParagraph(options)
+        local frame = panel(container, {
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            LayoutOrder = nextOrder(),
+        }, 12)
+        list(frame, 4)
+        make("UIPadding", {
+            PaddingTop = UDim.new(0, 9), PaddingBottom = UDim.new(0, 10),
+            PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12),
+        }, frame)
+
+        local heading = text(frame, options.Title or "Title", { Size = UDim2.new(1, 0, 0, 16), LayoutOrder = 1 })
+        local body = text(frame, options.Text or "", {
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            LayoutOrder = 2,
+            Font = Enum.Font.BuilderSansMedium,
+            TextColor3 = theme.Muted,
+            TextSize = 12,
+            TextWrapped = true,
+            TextTruncate = Enum.TextTruncate.None,
+        })
+        register(heading.Text, frame)
+        hint(frame, options.Tooltip)
+
+        return {
+            Instance = frame,
+            SetTitle = function(_, value) heading.Text = value end,
+            Set = function(_, value) body.Text = value end,
+        }
+    end
+
     function api:AddSection(value)
-        return text(container, value, {
+        section = value
+        local label = text(container, value, {
             Size = UDim2.new(1, 0, 0, 20),
             LayoutOrder = nextOrder(),
             TextColor3 = theme.Muted,
         })
+        register(value, label)
+        return label
     end
 
     function api:AddLabel(value)
@@ -459,6 +561,9 @@ local function addElements(api, container, context)
     function api:AddButton(options)
         local frame = row(container, options.Description and 46 or 36, nextOrder())
         titles(frame, options.Title, options.Description, 34)
+        register(options.Title, frame)
+        hint(frame, options.Tooltip)
+        hoverSound(frame)
         text(frame, "›", {
             AnchorPoint = Vector2.new(1, 0),
             Position = UDim2.new(1, -12, 0, 0),
@@ -492,6 +597,9 @@ local function addElements(api, container, context)
         local frame = row(holder, options.Description and 46 or 36, 1)
         local switchRight = 10
         titles(frame, options.Title, options.Description, switchRight + 76)
+        register(options.Title, frame)
+        hint(frame, options.Tooltip)
+        hoverSound(frame)
 
         local track = make("Frame", {
             AnchorPoint = Vector2.new(1, 0.5),
@@ -565,13 +673,18 @@ local function addElements(api, container, context)
                 Image = gearIcon,
                 ImageColor3 = theme.Muted,
             }, frame)
-            gear.Activated:Connect(function()
-                local opening = not isOpen()
+            local function showSettings(opening)
                 setOpen(opening)
                 tween(gear, 0.38, { ImageColor3 = opening and theme.White or theme.Muted, Rotation = opening and 90 or 0 }, Enum.EasingStyle.Quint)
-            end)
+            end
+            gear.Activated:Connect(function() showSettings(not isOpen()) end)
 
-            self.Settings = addElements({}, drawer, context)
+            local inner = table.clone(context)
+            inner.open = function()
+                if context.open then context.open() end
+                showSettings(true)
+            end
+            self.Settings = addElements({}, drawer, inner)
             return self.Settings
         end
 
@@ -582,7 +695,9 @@ local function addElements(api, container, context)
         local min, max = options.Min or 0, options.Max or 100
         local step = options.Step or 1
         local frame = row(container, 36, nextOrder())
-        titles(frame, options.Title, nil, 170)
+        register(options.Title, frame)
+        hint(frame, options.Tooltip)
+        hoverSound(frame)
 
         local track = make("Frame", {
             AnchorPoint = Vector2.new(1, 0.5),
@@ -610,6 +725,8 @@ local function addElements(api, container, context)
             Transparency = 0.4,
             ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
         }, fill)
+
+        arrange(frame, track, options.Title)
 
         local valueLabel = text(track, "", {
             Position = UDim2.fromOffset(10, 0),
@@ -682,11 +799,14 @@ local function addElements(api, container, context)
     function api:AddDropdown(options)
         local holder = stack(container, nextOrder())
         local frame = row(holder, 36, 1)
-        titles(frame, options.Title, nil, 140)
+        titles(frame, options.Title, nil, context.narrow and 80 or 140)
+        register(options.Title, frame)
+        hint(frame, options.Tooltip)
+        hoverSound(frame)
         local current = text(frame, "", {
             AnchorPoint = Vector2.new(1, 0),
             Position = UDim2.new(1, -30, 0, 0),
-            Size = UDim2.new(0, 100, 1, 0),
+            Size = UDim2.new(0, context.narrow and 56 or 100, 1, 0),
             TextColor3 = theme.Muted,
             TextXAlignment = Enum.TextXAlignment.Right,
         })
@@ -733,6 +853,7 @@ local function addElements(api, container, context)
                 Size = UDim2.new(1, -24, 1, 0),
             })
             local hit = clickArea(option, { Size = UDim2.fromScale(1, 1) })
+            hoverSound(hit)
             hit.MouseEnter:Connect(function() tween(option, 0.1, { BackgroundColor3 = theme.Hover, BackgroundTransparency = 0.84 }) end)
             hit.MouseLeave:Connect(function() tween(option, 0.1, { BackgroundTransparency = 1 }) end)
             hit.Activated:Connect(function()
@@ -765,7 +886,9 @@ local function addElements(api, container, context)
 
     function api:AddTextbox(options, parent, order)
         local frame = row(parent or container, 36, order or nextOrder())
-        titles(frame, options.Title, nil, 170)
+        register(options.Title, frame)
+        hint(frame, options.Tooltip)
+        hoverSound(frame)
         frame.MouseEnter:Connect(function() tween(frame, 0.12, { BackgroundTransparency = 0.84 }) end)
         frame.MouseLeave:Connect(function() tween(frame, 0.12, { BackgroundTransparency = 1 }) end)
 
@@ -797,6 +920,7 @@ local function addElements(api, container, context)
             TextXAlignment = Enum.TextXAlignment.Left,
         }, input)
         smoothText(input, box)
+        arrange(frame, input, options.Title)
 
         local glow = make("UIShadow", {
             BlurRadius = UDim.new(0, 10),
@@ -830,12 +954,24 @@ local function addElements(api, container, context)
         local field = self:AddTextbox({
             Title = options.Title,
             Placeholder = options.Placeholder or "Search player",
+            Tooltip = options.Tooltip,
         }, holder, 1)
         local box = field.Instance:FindFirstChildWhichIsA("TextBox", true)
         local results, setOpen, isOpen = reveal(holder)
 
         local search = { Value = nil, Instance = holder }
         local matches, picking = {}, false
+        local listeners = {}
+
+        local function announce(player)
+            for _, listener in ipairs(listeners) do
+                listener(player)
+            end
+        end
+
+        function search:OnPick(listener)
+            table.insert(listeners, listener)
+        end
 
         local function close()
             if isOpen() then setOpen(false) end
@@ -847,6 +983,7 @@ local function addElements(api, container, context)
             box.Text = player.DisplayName
             picking = false
             close()
+            announce(player)
             run(options.Callback, player)
         end
 
@@ -900,6 +1037,7 @@ local function addElements(api, container, context)
             rows[player] = entry
 
             local hit = clickArea(inner, { Size = UDim2.fromScale(1, 1) })
+            hoverSound(hit)
             local function hover(on)
                 if entry.gone then return end
                 tween(inner, 0.18, { BackgroundTransparency = on and 0.84 or 1 }, Enum.EasingStyle.Quint)
@@ -975,6 +1113,7 @@ local function addElements(api, container, context)
         box:GetPropertyChangedSignal("Text"):Connect(function()
             if picking then return end
             search.Value = nil
+            announce(nil)
             refresh()
         end)
         box.FocusLost:Connect(function(enterPressed)
@@ -1001,6 +1140,9 @@ local function addElements(api, container, context)
     function api:AddKeybind(options)
         local frame = row(container, 36, nextOrder())
         titles(frame, options.Title, nil, 100)
+        register(options.Title, frame)
+        hint(frame, options.Tooltip)
+        hoverSound(frame)
         local chip = panel(frame, {
             AnchorPoint = Vector2.new(1, 0.5),
             Position = UDim2.new(1, -8, 0.5, 0),
@@ -1045,9 +1187,221 @@ local function addElements(api, container, context)
         return keybind
     end
 
+    function api:AddUserLabel(options)
+        options = options or {}
+        local frame = row(container, 48, nextOrder())
+        local image = make("ImageLabel", {
+            Position = UDim2.fromOffset(9, 8),
+            Size = UDim2.fromOffset(32, 32),
+            BackgroundColor3 = theme.InputBg,
+            BorderSizePixel = 0,
+        }, frame)
+        make("UICorner", { CornerRadius = UDim.new(1, 0) }, image)
+        local display = text(frame, "", { Position = UDim2.fromOffset(50, 8), Size = UDim2.new(1, -60, 0, 16) })
+        local handle = text(frame, "", {
+            Position = UDim2.fromOffset(50, 25), Size = UDim2.new(1, -60, 0, 14),
+            Font = Enum.Font.BuilderSansMedium, TextColor3 = theme.Muted, TextSize = 12,
+        })
+
+        local label = { Instance = frame, Player = nil }
+
+        local function render()
+            local player = label.Player
+            display.Text = player and player.DisplayName or "No user selected"
+            handle.Text = player and "@" .. player.Name or "Search for a player"
+            image.Image = player and "rbxthumb://type=AvatarHeadShot&id=" .. player.UserId .. "&w=150&h=150" or ""
+            for _, item in ipairs({ display, handle }) do
+                item.TextTransparency = 1
+                tween(item, 0.2, { TextTransparency = 0 })
+            end
+            image.ImageTransparency = 1
+            tween(image, 0.2, { ImageTransparency = 0 })
+        end
+
+        function label:Set(player)
+            if player == self.Player then return end
+            self.Player = player
+            render()
+        end
+
+        function label:Link(source)
+            follow(self, source)
+        end
+
+        connect(Players.PlayerRemoving, function(player)
+            if label.Player == player then label:Set(nil) end
+        end)
+
+        label.Player = options.Player
+        render()
+        if options.Link then label:Link(options.Link) end
+        return label
+    end
+
+    function api:AddAvatarPreview(options)
+        options = options or {}
+        local size = options.Size or Vector2.new(0, 240)
+        local width, height = size.X, size.Y > 0 and size.Y or 240
+        local half = options.Half == true
+        local fallback = options.Player or Players.LocalPlayer
+
+        local holder = make("Frame", {
+            Size = UDim2.new(1, 0, 0, height),
+            AutomaticSize = half and Enum.AutomaticSize.Y or Enum.AutomaticSize.None,
+            BackgroundTransparency = 1,
+            LayoutOrder = nextOrder(),
+        }, container)
+
+        local view = make("ViewportFrame", {
+            AnchorPoint = Vector2.new(half and 0 or 0.5, 0),
+            Position = UDim2.fromScale(half and 0 or 0.5, 0),
+            Size = width > 0 and UDim2.fromOffset(width, height) or UDim2.new(half and 0.5 or 1, half and -3 or 0, 0, height),
+            BackgroundTransparency = 1,
+            Ambient = Color3.fromRGB(190, 190, 200),
+            LightColor = Color3.new(1, 1, 1),
+            LightDirection = Vector3.new(-1, -2, 1),
+        }, holder)
+        local world = make("WorldModel", {}, view)
+        local camera = make("Camera", { FieldOfView = 30 }, view)
+        view.CurrentCamera = camera
+        local thumbnail = make("ImageLabel", {
+            Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+            ScaleType = Enum.ScaleType.Fit, Visible = false,
+        }, view)
+
+        local preview = {}
+        if half then
+            local offset = width > 0 and UDim2.fromOffset(width + 6, 0) or UDim2.new(0.5, 3, 0, 0)
+            local column = make("Frame", {
+                Position = offset,
+                Size = width > 0 and UDim2.new(1, -(width + 6), 0, 0) or UDim2.new(0.5, -3, 0, 0),
+                AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1,
+            }, holder)
+            list(column, 6)
+            local inner = table.clone(context)
+            inner.narrow = true
+            addElements(preview, column, inner)
+        end
+        preview.Instance = holder
+        preview.Player = nil
+
+        local model, yaw, pitch, center, extents = nil, 0, 0, Vector3.zero, Vector3.one
+
+        local function frameCamera()
+            if not model then return end
+            local aspect = view.AbsoluteSize.X / math.max(view.AbsoluteSize.Y, 1)
+            local slope = math.tan(math.rad(camera.FieldOfView / 2))
+            local distance = math.max(extents.Y / 2 / slope, extents.X / 2 / (slope * math.max(aspect, 0.1))) * 1.1 + extents.Z / 2
+            local offset = (CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)) * Vector3.new(0, 0, -distance)
+            camera.CFrame = CFrame.lookAt(center + offset, center)
+        end
+
+        local function load()
+            world:ClearAllChildren()
+            model = nil
+            local player = preview.Player
+            local character = player.Character
+            thumbnail.Visible = character == nil
+            if not character then
+                thumbnail.Image = "rbxthumb://type=Avatar&id=" .. player.UserId .. "&w=352&h=352"
+                return
+            end
+
+            local archivable = character.Archivable
+            character.Archivable = true
+            local clone = character:Clone()
+            character.Archivable = archivable
+            if not clone then return end
+
+            for _, object in ipairs(clone:GetDescendants()) do
+                if object:IsA("LuaSourceContainer") or object:IsA("Highlight") then
+                    object:Destroy()
+                elseif object:IsA("BasePart") then
+                    object.Anchored = true
+                    object.LocalTransparencyModifier = 0
+                elseif object:IsA("Humanoid") then
+                    object.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+                end
+            end
+            clone:PivotTo(CFrame.new())
+            clone.Parent = world
+            model = clone
+            local box, boxSize = clone:GetBoundingBox()
+            center, extents = box.Position, boxSize
+            frameCamera()
+
+            view.ImageTransparency = 1
+            tween(view, 0.25, { ImageTransparency = 0 })
+        end
+
+        local watching = {}
+
+        function preview:Set(player)
+            player = player or fallback
+            if player == self.Player then return end
+            self.Player = player
+            yaw, pitch = 0, 0
+            for _, connection in ipairs(watching) do
+                connection:Disconnect()
+            end
+            watching = {
+                player.CharacterAppearanceLoaded:Connect(load),
+                player.CharacterAdded:Connect(function()
+                    task.delay(1, function()
+                        if preview.Player == player then load() end
+                    end)
+                end),
+            }
+            for _, connection in ipairs(watching) do
+                table.insert(context.connections, connection)
+            end
+            load()
+        end
+
+        function preview:Link(source)
+            follow(self, source)
+        end
+
+        local spinning, last
+        local hit = clickArea(view, { Size = UDim2.fromScale(1, 1), ZIndex = 2 })
+        hit.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                spinning, last = input, input.Position
+                context.scroll.ScrollingEnabled = false
+            end
+        end)
+        connect(UserInputService.InputChanged, function(input)
+            if not spinning then return end
+            if input == spinning or input.UserInputType == Enum.UserInputType.MouseMovement then
+                local delta = input.Position - last
+                last = input.Position
+                yaw = yaw - delta.X * 0.012
+                pitch = math.clamp(pitch + delta.Y * 0.012, -1.3, 1.3)
+                frameCamera()
+            end
+        end)
+        connect(UserInputService.InputEnded, function(input)
+            if spinning and (input == spinning or input.UserInputType == Enum.UserInputType.MouseButton1) then
+                spinning = nil
+                context.scroll.ScrollingEnabled = true
+            end
+        end)
+        view:GetPropertyChangedSignal("AbsoluteSize"):Connect(frameCamera)
+
+        connect(Players.PlayerRemoving, function(player)
+            if preview.Player == player then preview:Set(nil) end
+        end)
+
+        preview:Set(options.Player)
+        if options.Link then preview:Link(options.Link) end
+        return preview
+    end
+
     function api:AddCard(options)
         local frame = row(container, 48, nextOrder())
         frame.ClipsDescendants = true
+        hint(frame, options.Tooltip)
         local inner = make("CanvasGroup", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, frame)
         local image = make("ImageLabel", {
             Position = UDim2.fromOffset(9, 8),
@@ -1066,6 +1420,7 @@ local function addElements(api, container, context)
         })
         if options.Callback then
             local hit = clickArea(inner, { Size = UDim2.fromScale(1, 1) })
+            hoverSound(hit)
             hit.MouseEnter:Connect(function() tween(frame, 0.12, { BackgroundTransparency = 0.84 }) end)
             hit.MouseLeave:Connect(function() tween(frame, 0.12, { BackgroundTransparency = 1 }) end)
             hit.Activated:Connect(function() run(options.Callback) end)
@@ -1193,7 +1548,8 @@ local function createNotifier(root)
     end
 end
 
-local defaultWidth, defaultHeight, railWidth, headerHeight = 520, 380, 136, 46
+local defaultWidth, defaultHeight, railWidth, headerHeight = 520, 450, 136, 46
+local searchSpace = 36
 
 local profileIcons = {
     ["Go to"] = "rbxassetid://84413132979033",
@@ -1336,15 +1692,47 @@ local function createProfile(screen, holder, connections, notify)
 
     local highlights = {}
 
-    local function canUseESP()
-        if RunService:IsStudio() then return true end
-        if game.CreatorType == Enum.CreatorType.User then
-            return localPlayer.UserId == game.CreatorId
+    local espLabels = {}
+
+    local function setLabel(player, value)
+        local gui = espLabels[player]
+        local root = value and player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+        if not root then
+            if gui then gui:Destroy() end
+            espLabels[player] = nil
+            return
         end
-        return localPlayer:GetRankInGroup(game.CreatorId) == 255
+
+        if not (gui and gui.Parent == root) then
+            if gui then gui:Destroy() end
+            gui = make("BillboardGui", {
+                Name = "EspLabel",
+                Size = UDim2.fromOffset(200, 34),
+                StudsOffsetWorldSpace = Vector3.new(0, 4, 0),
+                AlwaysOnTop = true,
+                LightInfluence = 0,
+            }, root)
+            local label = text(gui, "", {
+                Size = UDim2.fromScale(1, 1),
+                TextXAlignment = Enum.TextXAlignment.Center,
+            })
+            make("UIStroke", { Color = Color3.new(0, 0, 0), Transparency = 0.3 }, label)
+            espLabels[player] = gui
+        end
+
+        -- sit above their headtag if they have one
+        local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+        local tagged = playerGui and playerGui:FindFirstChild("HonorTag_" .. player.UserId)
+        gui.SizeOffset = Vector2.new(0, tagged and 1.2 or 0)
+
+        local mine = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+        local from = mine and mine.Position or workspace.CurrentCamera.CFrame.Position
+        local distance = math.floor((root.Position - from).Magnitude + 0.5)
+        gui:FindFirstChildOfClass("TextLabel").Text = player.DisplayName .. "\n" .. distance .. " studs"
     end
 
     local function setESP(player, value)
+        setLabel(player, value)
         local highlight = highlights[player]
         if not value then
             if highlight then highlight:Destroy() end
@@ -1384,6 +1772,7 @@ local function createProfile(screen, holder, connections, notify)
         tiles[name] = { frame = frame, status = status, toggle = toggle }
         local hit = clickArea(frame, { Size = UDim2.fromScale(1, 1) })
         addGlow(frame, hit, 0.8, 0.64)
+        hoverSound(hit)
         hit.Activated:Connect(function()
             if profile.Player then
                 action(profile.Player)
@@ -1402,10 +1791,6 @@ local function createProfile(screen, holder, connections, notify)
         run(profile.Actions["Go to"], player)
     end)
     addTile("ESP", 2, true, function(player)
-        if not canUseESP() then
-            notify({ Title = "ESP is off", Text = "Only works in your own game", Color = Color3.fromRGB(240, 110, 110) })
-            return
-        end
         local on = flip(player, "ESP")
         setESP(player, on)
         run(profile.Actions.ESP, player, on)
@@ -1526,6 +1911,7 @@ local function createProfile(screen, holder, connections, notify)
     function profile:Destroy()
         for player in pairs(hidden) do setHidden(player, false) end
         for player in pairs(highlights) do setESP(player, false) end
+        for player in pairs(espLabels) do setLabel(player, false) end
         if spectating then setSpectate(nil) end
     end
 
@@ -1615,8 +2001,8 @@ function Library.new(options)
     }, side)
 
     local rail = make("ScrollingFrame", {
-        Position = UDim2.fromOffset(8, headerHeight),
-        Size = UDim2.new(1, -16, 1, -(headerHeight + 56)),
+        Position = UDim2.fromOffset(8, headerHeight + searchSpace),
+        Size = UDim2.new(1, -16, 1, -(headerHeight + searchSpace + 56)),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         CanvasSize = UDim2.new(),
@@ -1648,8 +2034,36 @@ function Library.new(options)
         Position = UDim2.fromOffset(railWidth + 14, 10), Size = UDim2.new(1, -(railWidth + 64), 0, 28), TextSize = 14,
     })
 
+    local searchBar = make("Frame", {
+        Position = UDim2.fromOffset(10, headerHeight), Size = UDim2.new(1, -20, 0, 28),
+        BackgroundColor3 = theme.InputBg, BorderSizePixel = 0,
+    }, side)
+    make("UICorner", { CornerRadius = UDim.new(0, 8) }, searchBar)
+    local searchStroke = make("UIStroke", {
+        Color = theme.Border, Transparency = 0.45, ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    }, searchBar)
+    local lens = make("Frame", {
+        Position = UDim2.fromOffset(10, 9), Size = UDim2.fromOffset(8, 8), BackgroundTransparency = 1,
+    }, searchBar)
+    make("UICorner", { CornerRadius = UDim.new(1, 0) }, lens)
+    make("UIStroke", { Color = theme.Muted, Thickness = 1.4 }, lens)
+    make("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(9, 9), Size = UDim2.fromOffset(5, 1),
+        Rotation = 45, BackgroundColor3 = theme.Muted, BorderSizePixel = 0,
+    }, lens)
+    local searchBox = make("TextBox", {
+        Position = UDim2.fromOffset(27, 0), Size = UDim2.new(1, -32, 1, 0), BackgroundTransparency = 1,
+        Font = Enum.Font.BuilderSansMedium, TextSize = 12, TextColor3 = theme.White,
+        PlaceholderText = "Search", PlaceholderColor3 = theme.Muted, Text = "",
+        ClearTextOnFocus = false, ClipsDescendants = true, TextXAlignment = Enum.TextXAlignment.Left,
+    }, searchBar)
+    local expand = clickArea(searchBar, { Size = UDim2.fromScale(1, 1), Visible = false, ZIndex = 3 })
+    searchBox.Focused:Connect(function() tween(searchStroke, 0.15, { Transparency = 0.1, Color = theme.White }) end)
+    searchBox.FocusLost:Connect(function() tween(searchStroke, 0.15, { Transparency = 0.45, Color = theme.Border }) end)
+
     local ui = { Screen = screen, Visible = true, SelectedTab = nil }
-    local tabs, count, current = {}, 0, nil
+    local tabs, railY, current = {}, 0, nil
+    local tabSections = {}
 
     local function place(x, y, width, height)
         local area = screen.AbsoluteSize
@@ -1701,9 +2115,17 @@ function Library.new(options)
 
         local inset = compact and math.floor((sideWidth - 36) / 2) or 8
         move(rail, animate, {
-            Position = UDim2.fromOffset(inset, headerHeight),
-            Size = UDim2.new(1, -inset * 2, 1, -(headerHeight + 56)),
+            Position = UDim2.fromOffset(inset, headerHeight + searchSpace),
+            Size = UDim2.new(1, -inset * 2, 1, -(headerHeight + searchSpace + 56)),
         })
+        move(searchBar, animate, {
+            Position = UDim2.fromOffset(compact and inset or 10, headerHeight),
+            Size = compact and UDim2.fromOffset(36, 28) or UDim2.new(1, -20, 0, 28),
+        })
+        lens.Position = UDim2.fromOffset(compact and 14 or 10, 9)
+        searchBox.Visible = not compact
+        expand.Visible = compact
+        if compact then searchBox.Text = "" end
         move(head, animate, { Position = UDim2.new(0, compact and math.floor((sideWidth - 30) / 2) or 12, 1, -42) })
 
         local titleStart = hasIcon and 40 or 16
@@ -1713,9 +2135,19 @@ function Library.new(options)
         fadeText(myName, sideWidth - 58)
         fadeText(myHandle, sideWidth - 58)
 
+        for _, heading in ipairs(tabSections) do
+            fadeText(heading, compact and 0 or sideWidth)
+        end
         for _, tab in pairs(tabs) do
             fadeText(tab.label, sideWidth - 56)
             move(tab.page, animate, {
+                Position = UDim2.fromOffset(sideWidth + 10, headerHeight),
+                Size = UDim2.new(1, -(sideWidth + 20), 1, -(headerHeight + 10)),
+            })
+        end
+        local found = window:FindFirstChild("SearchResults")
+        if found then
+            move(found, animate, {
                 Position = UDim2.fromOffset(sideWidth + 10, headerHeight),
                 Size = UDim2.new(1, -(sideWidth + 20), 1, -(headerHeight + 10)),
             })
@@ -1756,15 +2188,26 @@ function Library.new(options)
     end
 
     local startSide
+    local lineHovered, lineHeld = false, false
     local divider = dragHandle(window, connections, {
         AnchorPoint = Vector2.new(0.5, 0), Size = UDim2.new(0, 22, 1, 0), ZIndex = 7,
     }, function()
         startSide = sideWidth
+        lineHeld = true
         lightLine(true)
     end, function(dx)
         ui:SetSidebarWidth(math.clamp(startSide + dx, 56, 220))
     end, function()
-        lightLine(false)
+        lineHeld = false
+        lightLine(lineHovered)
+    end)
+    divider.MouseEnter:Connect(function()
+        lineHovered = true
+        lightLine(true)
+    end)
+    divider.MouseLeave:Connect(function()
+        lineHovered = false
+        if not lineHeld then lightLine(false) end
     end)
     local function moveDivider() divider.Position = UDim2.fromOffset(side.Size.X.Offset, 0) end
     side:GetPropertyChangedSignal("Size"):Connect(moveDivider)
@@ -1795,10 +2238,124 @@ function Library.new(options)
     end
 
     local fading
+    -- round button the X turns the window into
+    local function surface(frame)
+        frame.BorderSizePixel = 0
+        local corner = make("UICorner", { CornerRadius = UDim.new(0.5, 0) }, frame)
+        panelGradient(frame)
+        return corner, barOutline(frame)
+    end
+
+    local bubble = make("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(46, 46),
+        Visible = false, ZIndex = 20,
+    }, root)
+    surface(bubble)
+
+    local blob = make("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1, Visible = false, ZIndex = 19,
+    }, root)
+    local blobCorner, blobRim = surface(blob)
+    blobRim.Transparency = 1
+
+    local bubbleScale = make("UIScale", {}, bubble)
+    local bubbleIcon = make("ImageLabel", {
+        AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(24, 24), BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit, ZIndex = 2,
+    }, bubble)
+    local bubbleLetter = text(bubble, "", {
+        Size = UDim2.fromScale(1, 1), TextSize = 18, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 2,
+    })
+    local openIcon, bubbleSpot, bubbleStart
+    local moved, morph = 0, 0
+
+    local function zoomBubble(value)
+        tween(bubbleScale, 0.18, { Scale = value }, Enum.EasingStyle.Quint)
+    end
+
+    -- morphs the blob from one rectangle into another
+    local function flow(from, fromSize, fromRadius, to, toSize, toRadius)
+        blob.Position, blob.Size, blobCorner.CornerRadius = from, fromSize, fromRadius
+        blob.BackgroundTransparency, blobRim.Transparency = 0, 0.18
+        blob.Visible = true
+        tween(blob, 0.32, { Position = to, Size = toSize }, Enum.EasingStyle.Quint)
+        tween(blobCorner, 0.32, { CornerRadius = toRadius }, Enum.EasingStyle.Quint)
+    end
+
+    local function windowRect()
+        local position, size = holder.Position, holder.Size
+        return UDim2.fromOffset(position.X.Offset + size.X.Offset / 2, position.Y.Offset + size.Y.Offset / 2), size
+    end
+
+    local function restore()
+        morph = morph + 1
+        local ticket = morph
+        local centre, size = windowRect()
+        bubble.Visible = false
+        flow(bubble.Position, UDim2.fromOffset(46, 46), UDim.new(0.5, 0), centre, size, UDim.new(0, 22))
+        task.delay(0.24, function()
+            if ticket == morph then ui:SetVisible(true) end
+        end)
+    end
+
+    local bubbleHit = dragHandle(bubble, connections, { Size = UDim2.fromScale(1, 1), ZIndex = 3 }, function()
+        bubbleStart, moved = bubble.Position, 0
+        zoomBubble(0.95)
+    end, function(dx, dy)
+        moved = math.max(moved, math.abs(dx) + math.abs(dy))
+        local area = screen.AbsoluteSize
+        bubbleSpot = UDim2.fromOffset(
+            math.clamp(bubbleStart.X.Offset + dx, 23, math.max(23, area.X - 23)),
+            math.clamp(bubbleStart.Y.Offset + dy, 23, math.max(23, area.Y - 23)))
+        bubble.Position = bubbleSpot
+    end, function()
+        zoomBubble(1)
+        if moved < 6 then restore() end
+    end)
+    bubbleHit.MouseEnter:Connect(function() zoomBubble(1.05) end)
+    bubbleHit.MouseLeave:Connect(function() zoomBubble(1) end)
+    hoverSound(bubbleHit)
+
+    function ui:SetOpenIcon(assetId)
+        local image = tostring(assetId or "")
+        if image ~= "" and not string.find(image, "://", 1, true) then
+            image = "rbxassetid://" .. image
+        end
+        openIcon = image ~= "" and image or nil
+        bubbleIcon.Image = openIcon or libraryIcon.Image
+    end
+
+    function ui:Minimize()
+        self:SetVisible(false)
+        morph = morph + 1
+        local ticket = morph
+
+        bubbleIcon.Image = openIcon or libraryIcon.Image
+        bubbleLetter.Text = bubbleIcon.Image == "" and libraryName.Text:sub(1, 1) or ""
+        bubble.Position = bubbleSpot
+            or UDim2.fromOffset(holder.Position.X.Offset + 23, holder.Position.Y.Offset + 23)
+
+        local centre, size = windowRect()
+        flow(centre, size, UDim.new(0, 22), bubble.Position, UDim2.fromOffset(46, 46), UDim.new(0.5, 0))
+        task.delay(0.32, function()
+            if ticket ~= morph then return end
+            blob.Visible = false
+            bubbleScale.Scale = 1
+            bubble.Visible = true
+        end)
+    end
+    ui:SetOpenIcon(options.OpenIcon)
+
     function ui:SetVisible(visible)
         self.Visible = visible
         if fading then fading:Cancel() end
-        if visible then holder.Visible = true end
+        if visible then
+            holder.Visible = true
+            bubble.Visible = false
+            morph = morph + 1
+            tween(blob, 0.22, { BackgroundTransparency = 1 })
+            tween(blobRim, 0.22, { Transparency = 1 })
+        end
         tween(shadow, 0.2, { Transparency = visible and 0.34 or 1 })
         tween(stroke, 0.2, { Transparency = visible and 0.18 or 1 })
         fading = tween(window, 0.2, { GroupTransparency = visible and 0 or 1 })
@@ -1811,7 +2368,8 @@ function Library.new(options)
         AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 10), Size = UDim2.fromOffset(28, 28),
         Text = "×", TextSize = 22, TextColor3 = theme.Muted, Font = Enum.Font.BuilderSansMedium, ZIndex = 6,
     })
-    close.Activated:Connect(function() ui:SetVisible(false) end)
+    close.Activated:Connect(function() ui:Minimize() end)
+    hoverSound(close)
 
     local profile
     local function select(tab)
@@ -1832,6 +2390,175 @@ function Library.new(options)
         tween(tab.label, 0.15, { TextColor3 = theme.White })
     end
 
+    local index = {}
+    local results = make("ScrollingFrame", {
+        Name = "SearchResults",
+        Position = UDim2.fromOffset(railWidth + 10, headerHeight),
+        Size = UDim2.new(1, -(railWidth + 20), 1, -(headerHeight + 10)),
+        BackgroundTransparency = 1, BorderSizePixel = 0, CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 0, Visible = false,
+    }, window)
+    list(results, 4)
+
+    local function jumpTo(entry)
+        searchBox.Text = ""
+        searchBox:ReleaseFocus()
+        local tab = tabs[entry.tab]
+        select(tab)
+        if not entry.instance then return end
+        if entry.open then entry.open() end
+        task.delay(entry.open and 0.45 or 0.05, function()
+            local target, page = entry.instance, tab.page
+            if not target.Parent then return end
+            local y = target.AbsolutePosition.Y - page.AbsolutePosition.Y + page.CanvasPosition.Y - 8
+            tween(page, 0.25, { CanvasPosition = Vector2.new(0, math.max(0, y)) }, Enum.EasingStyle.Quint)
+            local flash = make("UIStroke", {
+                Color = theme.White, Transparency = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+            }, target)
+            tween(flash, 0.2, { Transparency = 0.25 })
+            task.delay(0.9, function()
+                tween(flash, 0.35, { Transparency = 1 })
+                task.delay(0.35, function() flash:Destroy() end)
+            end)
+        end)
+    end
+
+    local function addResult(entry, order)
+        local result = make("Frame", {
+            Size = UDim2.new(1, 0, 0, 44), BackgroundColor3 = theme.Hover, BackgroundTransparency = 1,
+            BorderSizePixel = 0, LayoutOrder = order,
+        }, results)
+        rounded(result, 12)
+        local where = not entry.instance and "Tab"
+            or entry.section and entry.section ~= entry.title and entry.tab .. " · " .. entry.section
+            or entry.tab
+        local name = text(result, entry.title, { Position = UDim2.fromOffset(12, 6), Size = UDim2.new(1, -24, 0, 16) })
+        local path = text(result, where, {
+            Position = UDim2.fromOffset(12, 23), Size = UDim2.new(1, -24, 0, 14),
+            Font = Enum.Font.BuilderSansMedium, TextColor3 = theme.Muted, TextSize = 12,
+        })
+        for _, item in ipairs({ name, path }) do
+            item.TextTransparency = 1
+            tween(item, 0.15, { TextTransparency = 0 })
+        end
+        local hit = clickArea(result, { Size = UDim2.fromScale(1, 1) })
+        hoverSound(hit)
+        hit.MouseEnter:Connect(function() tween(result, 0.1, { BackgroundTransparency = 0.84 }) end)
+        hit.MouseLeave:Connect(function() tween(result, 0.1, { BackgroundTransparency = 1 }) end)
+        hit.Activated:Connect(function() jumpTo(entry) end)
+    end
+
+    searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+        for _, child in ipairs(results:GetChildren()) do
+            if child:IsA("GuiObject") then child:Destroy() end
+        end
+        local query = string.lower(searchBox.Text)
+        local searching = query ~= ""
+        results.Visible = searching
+        if current then
+            current.page.Visible = not searching
+            title.Text = searching and "Search" or current.name
+        end
+        if not searching then return end
+        if profile then profile:Close() end
+
+        local matches = {}
+        for name in pairs(tabs) do
+            if string.find(string.lower(name), query, 1, true) then
+                table.insert(matches, { title = name, tab = name })
+            end
+        end
+        for _, entry in ipairs(index) do
+            if entry.instance.Parent and string.find(string.lower(entry.title), query, 1, true) then
+                table.insert(matches, entry)
+            end
+        end
+        for order, entry in ipairs(matches) do
+            addResult(entry, order)
+        end
+        if #matches == 0 then
+            text(results, "Nothing found", { Size = UDim2.new(1, 0, 0, 30), TextColor3 = theme.Muted })
+        end
+    end)
+
+    expand.Activated:Connect(function()
+        ui:SetSidebarWidth(railWidth)
+        task.delay(0.25, function() searchBox:CaptureFocus() end)
+    end)
+
+    local tip = make("CanvasGroup", {
+        BackgroundTransparency = 1, GroupTransparency = 1, Visible = false, ZIndex = 50,
+    }, root)
+    local tipBox = panel(tip, { Position = UDim2.fromOffset(2, 2), Size = UDim2.new(1, -4, 1, -4) }, 10)
+    local tipText = text(tipBox, "", {
+        Position = UDim2.fromOffset(9, 6), Size = UDim2.new(1, -18, 1, -12),
+        Font = Enum.Font.BuilderSansMedium, TextSize = 12,
+        TextWrapped = true, TextTruncate = Enum.TextTruncate.None,
+    })
+    local hovered, shownAt
+
+    local function hideTip()
+        hovered = nil
+        tip.Visible = false
+        tip.GroupTransparency = 1
+    end
+
+    local function tooltip(target, value)
+        target.MouseEnter:Connect(function()
+            hideTip()
+            hovered, shownAt = target, os.clock() + 0.5
+            local size = TextService:GetTextSize(value, 12, Enum.Font.BuilderSansMedium, Vector2.new(220, 1000))
+            tipText.Text = value
+            tip.Size = UDim2.fromOffset(size.X + 24, size.Y + 18)
+        end)
+        target.MouseLeave:Connect(function()
+            if hovered == target then hideTip() end
+        end)
+    end
+
+    local function onScreen(object)
+        while object and object ~= screen do
+            if object:IsA("GuiObject") and not object.Visible then return false end
+            object = object.Parent
+        end
+        return object == screen
+    end
+
+    table.insert(connections, game:GetService("RunService").RenderStepped:Connect(function()
+        if not hovered then return end
+        if not ui.Visible or not onScreen(hovered) then
+            hideTip()
+        elseif not tip.Visible and os.clock() >= shownAt then
+            local mouse, area = UserInputService:GetMouseLocation(), screen.AbsoluteSize
+            local x = math.min(mouse.X + 14, area.X - tip.Size.X.Offset - 4)
+            local y = mouse.Y + 18
+            if y + tip.Size.Y.Offset > area.Y then y = mouse.Y - tip.Size.Y.Offset - 6 end
+            tip.Position = UDim2.fromOffset(x, y)
+            tip.Visible = true
+            tween(tip, 0.15, { GroupTransparency = 0 })
+        end
+    end))
+    table.insert(connections, UserInputService.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then hideTip() end
+    end))
+    table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseWheel then hideTip() end
+    end))
+
+    function ui:AddTabSection(name)
+        local heading = text(rail, name, {
+            Position = UDim2.fromOffset(9, railY),
+            Size = UDim2.new(1, -9, 0, 20),
+            TextColor3 = theme.Muted,
+            TextSize = 11,
+        })
+        table.insert(tabSections, heading)
+        railY = railY + 20
+        rail.CanvasSize = UDim2.fromOffset(0, railY)
+        layout(false)
+    end
+
     function ui:AddTab(name, iconId)
         local page = make("ScrollingFrame", {
             Position = UDim2.fromOffset(railWidth + 10, headerHeight),
@@ -1850,10 +2577,11 @@ function Library.new(options)
             PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 2),
         }, page)
 
-        local y = count * 38
-        count = count + 1
-        rail.CanvasSize = UDim2.fromOffset(0, count * 38)
+        local y = railY
+        railY = railY + 38
+        rail.CanvasSize = UDim2.fromOffset(0, railY)
         local button = clickArea(rail, { Position = UDim2.fromOffset(0, y), Size = UDim2.new(1, 0, 0, 34), ZIndex = 3 })
+        hoverSound(button)
         local hover = make("Frame", {
             Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 0, 32),
             BackgroundColor3 = theme.Hover, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 2,
@@ -1873,9 +2601,13 @@ function Library.new(options)
         local tab = { name = name, page = page, icon = icon, label = label, y = y }
         tabs[name] = tab
         layout(false)
-        button.Activated:Connect(function() select(tab) end)
+        button.Activated:Connect(function()
+            searchBox.Text = ""
+            select(tab)
+        end)
         if not current then select(tab) end
-        return addElements({}, page, { scroll = page, screen = screen, connections = connections })
+        return addElements({}, page, { scroll = page, screen = screen, connections = connections, index = index, tab = name,
+            confirm = function(...) ui:Confirm(...) end, notify = function(info) ui:Notify(info) end, tooltip = tooltip })
     end
 
     function ui:Select(name)
@@ -1951,6 +2683,7 @@ function Library.new(options)
                 TextColor3 = white and Color3.new(0, 0, 0) or theme.White,
             })
             addGlow(chip, button, white and 0.75 or glowIdle, white and 0.55 or glowHover)
+            hoverSound(button)
             button.Activated:Connect(function()
                 if closing then return end
                 close()
